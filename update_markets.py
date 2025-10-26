@@ -1,19 +1,57 @@
 import time
 import pandas as pd
+import os
 from data_updater.trading_utils import get_clob_client
 from data_updater.google_utils import get_spreadsheet
 from data_updater.find_markets import get_sel_df, get_all_markets, get_all_results, get_markets, add_volatility_to_df
 from gspread_dataframe import set_with_dataframe
+from gspread.exceptions import WorksheetNotFound
 import traceback
 
-# Initialize global variables
-spreadsheet = get_spreadsheet()
+def get_or_create_worksheet(spreadsheet, title):
+    """Get worksheet by title, create it if it doesn't exist"""
+    try:
+        return spreadsheet.worksheet(title)
+    except WorksheetNotFound:
+        print(f"Worksheet '{title}' not found, creating it...")
+        return spreadsheet.add_worksheet(title=title, rows=1000, cols=30)
+
+# Check if we have credentials for writing to sheets
+has_credentials = os.path.exists('credentials.json')
+
+if not has_credentials:
+    print("="*80)
+    print("WARNING: No credentials.json found!")
+    print("This script needs Google Sheets credentials to write market data.")
+    print("")
+    print("To set up:")
+    print("1. Go to https://console.cloud.google.com/")
+    print("2. Create a project and enable Google Sheets API")
+    print("3. Create a Service Account and download credentials.json")
+    print("4. Place credentials.json in this directory")
+    print("5. Share your Google Sheet with the service account email")
+    print("="*80)
+    print("")
+    
+    # Ask user if they want to continue in demo mode
+    response = input("Continue in DEMO mode (won't save to sheets)? [y/N]: ").lower()
+    if response != 'y':
+        print("Exiting. Set up credentials first.")
+        exit(1)
+    
+    print("\nRunning in DEMO mode - will fetch and display data but not save to sheets\n")
+    spreadsheet = None
+    wk_all = None
+    wk_vol = None
+    sel_df = pd.DataFrame()
+else:
+    # Initialize global variables with credentials
+    spreadsheet = get_spreadsheet()
+    wk_all = get_or_create_worksheet(spreadsheet, "All Markets")
+    wk_vol = get_or_create_worksheet(spreadsheet, "Volatility Markets")
+    sel_df = get_sel_df(spreadsheet, "Selected Markets")
+
 client = get_clob_client()
-
-wk_all = spreadsheet.worksheet("All Markets")
-wk_vol = spreadsheet.worksheet("Volatility Markets")
-
-sel_df = get_sel_df(spreadsheet, "Selected Markets")
 
 def update_sheet(data, worksheet):
     all_values = worksheet.get_all_values()
@@ -75,20 +113,28 @@ def sort_df(df):
     return sorted_df
 
 def fetch_and_process_data():
-    global spreadsheet, client, wk_all, wk_vol, sel_df
+    global spreadsheet, client, wk_all, wk_vol, sel_df, has_credentials
     
-    spreadsheet = get_spreadsheet()
+    # Refresh client
     client = get_clob_client()
-
-    wk_all = spreadsheet.worksheet("All Markets")
-    wk_vol = spreadsheet.worksheet("Volatility Markets")
-    wk_full = spreadsheet.worksheet("Full Markets")
-
-    sel_df = get_sel_df(spreadsheet, "Selected Markets")
+    
+    if has_credentials:
+        spreadsheet = get_spreadsheet()
+        wk_all = get_or_create_worksheet(spreadsheet, "All Markets")
+        wk_vol = get_or_create_worksheet(spreadsheet, "Volatility Markets")
+        wk_full = get_or_create_worksheet(spreadsheet, "Full Markets")
+        sel_df = get_sel_df(spreadsheet, "Selected Markets")
+    else:
+        wk_full = None
 
 
     all_df = get_all_markets(client)
-    print("Got all Markets")
+    print(f"Got all Markets: {len(all_df)} total")
+    
+    # Limit to top 20 markets for testing
+    print("Limiting to top 20 markets for testing...")
+    all_df = all_df.head(20)
+    
     all_results = get_all_results(all_df, client)
     print("Got all Results")
     m_data, all_markets = get_markets(all_results, sel_df, maker_reward=0.75)
@@ -116,12 +162,35 @@ def fetch_and_process_data():
 
     print(f'{pd.to_datetime("now")}: Fetched select market of length {len(new_df)}.')
 
-    if len(new_df) > 50:
+    if has_credentials:
+        print("\nUpdating Google Sheets...")
         update_sheet(new_df, wk_all)
         update_sheet(volatility_df, wk_vol)
         update_sheet(m_data, wk_full)
+        print("✓ Google Sheets updated successfully!")
     else:
-        print(f'{pd.to_datetime("now")}: Not updating sheet because of length {len(new_df)}.')
+        # Save to CSV in demo mode
+        print("\n" + "="*80)
+        print("DEMO MODE: Saving to CSV files instead of Google Sheets")
+        print("="*80)
+        new_df.to_csv('all_markets.csv', index=False)
+        volatility_df.to_csv('volatility_markets.csv', index=False)
+        m_data.to_csv('full_markets.csv', index=False)
+        print("✓ Saved to:")
+        print("  - all_markets.csv")
+        print("  - volatility_markets.csv")
+        print("  - full_markets.csv")
+        
+        # Display top markets
+        print("\n" + "="*80)
+        print("TOP 10 MARKETS BY MAKER REWARDS")
+        print("="*80)
+        pd.set_option('display.max_columns', None)
+        pd.set_option('display.max_colwidth', 50)
+        pd.set_option('display.width', None)
+        display_cols = ['question', 'gm_reward_per_100', 'spread', 'volatility_sum', 'best_bid', 'best_ask']
+        print(volatility_df[display_cols].head(10).to_string(index=False))
+        print("="*80)
 
 if __name__ == "__main__":
     while True:

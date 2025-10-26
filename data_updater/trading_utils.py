@@ -4,7 +4,7 @@ from py_clob_client.clob_types import OrderArgs, BalanceAllowanceParams, AssetTy
 from py_clob_client.order_builder.constants import BUY
 
 from web3 import Web3
-from web3.middleware import geth_poa_middleware
+from web3.middleware import ExtraDataToPOAMiddleware
 
 import json
 
@@ -41,23 +41,23 @@ def get_clob_client():
 
 def approveContracts():
     web3 = Web3(Web3.HTTPProvider("https://polygon-rpc.com"))
-    web3.middleware_onion.inject(geth_poa_middleware, layer=0)
-    wallet = web3.eth.account.privateKeyToAccount(os.getenv("PK"))
+    web3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
+    wallet = web3.eth.account.from_key(os.getenv("PK"))
     
     
     with open('erc20ABI.json', 'r') as file:
         erc20_abi = json.load(file)
 
-    ctf_address = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045"
+    ctf_address = Web3.to_checksum_address("0x4D97DCd97eC945f40cF65F87097ACe5EA0476045")
     erc1155_set_approval = """[{"inputs": [{ "internalType": "address", "name": "operator", "type": "address" },{ "internalType": "bool", "name": "approved", "type": "bool" }],"name": "setApprovalForAll","outputs": [],"stateMutability": "nonpayable","type": "function"}]"""
 
-    usdc_contract = web3.eth.contract(address="0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174", abi=erc20_abi)   # usdc.e
+    usdc_contract = web3.eth.contract(address=Web3.to_checksum_address("0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174"), abi=erc20_abi)   # usdc.e
     ctf_contract = web3.eth.contract(address=ctf_address, abi=erc1155_set_approval)
     
 
-    for address in ['0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E', '0xC5d563A36AE78145C45a50134d48A1215220f80a', '0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296']:
-        usdc_nonce = web3.eth.getTransactionCount( wallet.address )
-        raw_usdc_txn = usdc_contract.functions.approve(address, int(MAX_INT, 0)).build_transaction({
+    for address in [Web3.to_checksum_address('0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E'), Web3.to_checksum_address('0xC5d563A36AE78145C45a50134d48A1215220f80a'), Web3.to_checksum_address('0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296')]:
+        usdc_nonce = web3.eth.get_transaction_count( wallet.address )
+        raw_usdc_txn = usdc_contract.functions.approve(address, MAX_INT).build_transaction({
             "chainId": 137, 
             "from": wallet.address, 
             "nonce": usdc_nonce
@@ -69,9 +69,9 @@ def approveContracts():
         print(f'USDC Transaction for {address} returned {usdc_tx_receipt}')
         time.sleep(1)
 
-        ctf_nonce = web3.eth.getTransactionCount( wallet.address )
+        ctf_nonce = web3.eth.get_transaction_count( wallet.address )
         
-        raw_ctf_approval_txn = ctf_contract.functions.setApprovalForAll(address, True).buildTransaction({
+        raw_ctf_approval_txn = ctf_contract.functions.setApprovalForAll(address, True).build_transaction({
             "chainId": 137, 
             "from": wallet.address, 
             "nonce": ctf_nonce
@@ -86,8 +86,8 @@ def approveContracts():
 
 
     
-    nonce = web3.eth.getTransactionCount( wallet.address )
-    raw_txn_2 = usdc_contract.functions.approve("0xC5d563A36AE78145C45a50134d48A1215220f80a", int(MAX_INT, 0)).build_transaction({
+    nonce = web3.eth.get_transaction_count( wallet.address )
+    raw_txn_2 = usdc_contract.functions.approve(Web3.to_checksum_address("0xC5d563A36AE78145C45a50134d48A1215220f80a"), MAX_INT).build_transaction({
         "chainId": 137, 
         "from": wallet.address, 
         "nonce": nonce
@@ -96,8 +96,8 @@ def approveContracts():
     send_txn_2 = web3.eth.send_raw_transaction(signed_txn_2.rawTransaction)
 
 
-    nonce = web3.eth.getTransactionCount( wallet.address )
-    raw_txn_3 = usdc_contract.functions.approve("0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296", int(MAX_INT, 0)).build_transaction({
+    nonce = web3.eth.get_transaction_count( wallet.address )
+    raw_txn_3 = usdc_contract.functions.approve(Web3.to_checksum_address("0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296"), MAX_INT).build_transaction({
         "chainId": 137, 
         "from": wallet.address, 
         "nonce": nonce
@@ -113,10 +113,15 @@ def market_action( marketId, action, price, size ):
         side=action,
         token_id=marketId,
     )
-    signed_order = get_clob_client().create_order(order_args)
+    client = get_clob_client()
+    if client is None:
+        print("Failed to get clob client")
+        return None
+        
+    signed_order = client.create_order(order_args)
     
     try:
-        resp = get_clob_client().post_order(signed_order)
+        resp = client.post_order(signed_order)
         print(resp)
     except Exception as ex:
         print(ex)
@@ -125,13 +130,17 @@ def market_action( marketId, action, price, size ):
     
 def get_position(marketId):
     client = get_clob_client()
+    if client is None:
+        print("Failed to get clob client")
+        return 0
+        
     position_res = client.get_balance_allowance(
         BalanceAllowanceParams(
-            asset_type=AssetType.CONDITIONAL,
+            asset_type=AssetType.CONDITIONAL,  # type: ignore
             token_id=marketId
         )
     )
     orderBook = client.get_order_book(marketId)
     price = float(orderBook.bids[-1].price)
-    shares = int(position_res['balance']) / 1e6
+    shares = int(position_res.balance) / 1e6  # type: ignore
     return shares * price

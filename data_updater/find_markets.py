@@ -241,8 +241,8 @@ def get_all_results(all_df, client, max_workers=5):
     return all_results
 
 def get_combined_markets(new_df, new_markets, sel_df):
-
-    if len(sel_df) > 0:
+    # Check if there are selected markets with proper columns
+    if len(sel_df) > 0 and 'question' in sel_df.columns:
         old_markets = new_df[new_df['question'].isin(sel_df['question'])]
         all_markets = pd.concat([old_markets, new_markets])
     else:
@@ -318,7 +318,7 @@ def add_volatility_to_df(df, max_workers=3):
     return pd.DataFrame(results)
 
     
-def get_markets(all_results, sel_df, maker_reward=1):
+def get_markets(all_results, sel_df, maker_reward=1.0):
     new_df = pd.DataFrame(all_results)
     new_df['spread'] = abs(new_df['best_ask'] - new_df['best_bid'])
     new_df = new_df.sort_values('rewards_daily_rate', ascending=False)
@@ -329,8 +329,14 @@ def get_markets(all_results, sel_df, maker_reward=1):
     all_data = new_df.copy()
     s_df = new_df.copy()
     
-
-    making_markets = s_df[~new_df['question'].isin(sel_df['question'])]
+    # Handle empty sel_df (no selected markets yet)
+    if len(sel_df) == 0 or 'question' not in sel_df.columns:
+        # No markets selected yet, so all markets are potential candidates
+        making_markets = s_df.copy()
+    else:
+        # Exclude markets that are already selected
+        making_markets = s_df[~new_df['question'].isin(sel_df['question'])]
+    
     making_markets = making_markets.sort_values('gm_reward_per_100', ascending=False)
     making_markets = making_markets[making_markets['gm_reward_per_100'] >= maker_reward]
     all_markets = get_combined_markets(new_df, making_markets, sel_df)    

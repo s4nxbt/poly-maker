@@ -8,7 +8,7 @@ from py_clob_client.constants import POLYGON
 
 # Web3 libraries for blockchain interaction
 from web3 import Web3
-from web3.middleware import geth_poa_middleware
+from web3.middleware import ExtraDataToPOAMiddleware
 from eth_account import Account
 
 import requests                     # HTTP requests
@@ -54,7 +54,14 @@ class PolymarketClient:
         # Don't print sensitive wallet information
         print("Initializing Polymarket client...")
         chain_id=POLYGON
-        self.browser_wallet=Web3.toChecksumAddress(browser_address)
+        
+        # Ensure browser_address is not None before converting
+        if browser_address is None:
+            raise ValueError("BROWSER_ADDRESS environment variable is not set")
+        if key is None:
+            raise ValueError("PK environment variable is not set")
+            
+        self.browser_wallet=Web3.to_checksum_address(browser_address)
 
         # Initialize the Polymarket API client
         self.client = ClobClient(
@@ -71,19 +78,19 @@ class PolymarketClient:
         
         # Initialize Web3 connection to Polygon
         web3 = Web3(Web3.HTTPProvider("https://polygon-rpc.com"))
-        web3.middleware_onion.inject(geth_poa_middleware, layer=0)
+        web3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
         
         # Set up USDC contract for balance checks
         self.usdc_contract = web3.eth.contract(
-            address="0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174", 
+            address=Web3.to_checksum_address("0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174"), 
             abi=erc20_abi
         )
 
         # Store key contract addresses
         self.addresses = {
-            'neg_risk_adapter': '0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296',
-            'collateral': '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174',
-            'conditional_tokens': '0x4D97DCd97eC945f40cF65F87097ACe5EA0476045'
+            'neg_risk_adapter': Web3.to_checksum_address('0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296'),
+            'collateral': Web3.to_checksum_address('0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174'),
+            'conditional_tokens': Web3.to_checksum_address('0x4D97DCd97eC945f40cF65F87097ACe5EA0476045')
         }
 
         # Initialize contract interfaces
